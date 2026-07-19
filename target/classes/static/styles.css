@@ -103,3 +103,7 @@ h2 {
     transform: translateY(-3px);
 }
 
+.source-link {
+    margin-top: 10px;
+    font-size: 0.9em;
+}
