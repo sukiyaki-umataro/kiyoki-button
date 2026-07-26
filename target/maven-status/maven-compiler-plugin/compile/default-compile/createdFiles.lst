@@ -1,5 +1,2 @@
-META-INF\MANIFEST.MF
-META-INF\maven\com.example\app\pom.xml
 com\example\vtuberbutton\DemoApplication.class
-META-INF\maven\com.example\app\pom.properties
 com\example\vtuberbutton\ButtonController.class
