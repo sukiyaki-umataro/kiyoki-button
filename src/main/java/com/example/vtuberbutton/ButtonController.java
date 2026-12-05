@@ -90,12 +90,16 @@ public class ButtonController {
     @GetMapping("/")
     public String getAudioPage(Model model) {
         try {
+        	// クラスパス上のstatic/audioフォルダにあるMP3ファイルを検索する
             ResourcePatternResolver resolver = new PathMatchingResourcePatternResolver(resourceLoader.getClassLoader());
+            // static/audioフォルダ内のMP3ファイルをすべて取得する
             Resource[] resources = resolver.getResources("classpath:static/audio/*.mp3");
-            
+            // 音声ファイル名を格納するリストを作成する
             List<String> audioFileList = new ArrayList<>();
+            // 取得したMP3ファイルを1つずつ処理する
             for (Resource resource : resources) {
                 String filename = resource.getFilename();
+                // ファイル名から拡張子（.mp3）を取り除く
                 String filenameWithoutExtension = filename.substring(0, filename.lastIndexOf('.'));
                 audioFileList.add(filenameWithoutExtension);
             }

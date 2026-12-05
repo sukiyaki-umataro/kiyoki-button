@@ -162,6 +162,33 @@ h2 {
   font-size: 0.9em;
 }
 
+.tap-game-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px 22px;
+  text-decoration: none;
+  font-size: 1rem;
+  font-weight: bold;
+  color: white;
+  background: linear-gradient(135deg, #a18cd1, #f56aa6);
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 999px;
+  box-shadow: 0 8px 18px rgba(165, 123, 196, 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.tap-game-link:hover {
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 12px 24px rgba(165, 123, 196, 0.45);
+}
+
+.tap-game-link:active {
+  transform: translateY(0) scale(0.98);
+}
+
 /* バージョン情報 */
 .version-info p {
   margin: 0;
