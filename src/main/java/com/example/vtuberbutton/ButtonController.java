@@ -116,4 +116,9 @@ public class ButtonController {
     public String getLink() {
         return "link.html";
     }
+
+    @GetMapping("/stack")
+    public String getStack() {
+        return "stack.html";
+    }
 }
