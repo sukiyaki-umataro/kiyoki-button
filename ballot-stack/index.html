@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>投票箱タワー</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #14202c;
+    color: #fff;
+    font-family: "Hiragino Sans", "Yu Gothic", "Meiryo", sans-serif;
+    user-select: none;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+  #stage {
+    position: relative;
+    height: min(100vh, 150vw);
+    aspect-ratio: 480 / 720;
+    box-shadow: 0 0 24px rgba(0, 0, 0, 0.6);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: pointer;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10, 16, 24, 0.72);
+    cursor: pointer;
+  }
+  #overlay .panel {
+    text-align: center;
+    padding: 24px 28px;
+    line-height: 1.7;
+  }
+  #overlay h1 { margin: 0 0 8px; font-size: 32px; letter-spacing: 0.1em; }
+  #overlay p { margin: 4px 0; font-size: 16px; }
+  #overlay .big { font-size: 20px; font-weight: bold; color: #f1c40f; margin-top: 16px; }
+  #overlay .hint { font-size: 13px; opacity: 0.7; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game"></canvas>
+  <div id="overlay"><div class="panel" id="panel"></div></div>
+</div>
+
+<script src="matter.min.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  // ---- 定数 -------------------------------------------------------------
+  const W = 480;                 // 論理幅
+  const H = 720;                 // 論理高さ
+  const PLATFORM_TOP = 680;      // 台の上面（ワールド座標）
+  const PLATFORM_W = 300;        // 台の幅
+  const SPAWN_DY = 70;           // 投下前の箱を置く、カメラ上端からの距離
+  const VIEW_TOP = 260;          // タワー頂点を画面上から何pxの位置に保つか
+  const KEY_SPEED = 7;           // キーボード移動速度（px/フレーム）
+  const STEP = 1000 / 60;        // 物理更新の固定時間幅（ms）
+  const MAX_TILT = 0.7;          // 崩壊とみなす傾き（rad）
+  const COLORS = ["#e74c3c", "#3498db", "#2ecc71", "#f1c40f", "#9b59b6", "#e67e22"];
+  const BEST_KEY = "ballotStackBest";
+
+  const { Engine, Bodies, Body, Composite } = Matter;
+
+  // ---- DOM --------------------------------------------------------------
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const overlay = document.getElementById("overlay");
+  const panel = document.getElementById("panel");
+  canvas.width = W;
+  canvas.height = H;
+
+  // ---- 状態 -------------------------------------------------------------
+  let best = Number(localStorage.getItem(BEST_KEY) || 0);
+  let state = "title";           // "title" | "playing" | "over"
+  let engine, tower, preview;
+  let cam, camTarget;            // カメラのY方向オフセット（画面Y = ワールドY - cam）
+  let aimX, previewX;            // 狙いのX / 実際の箱のX（なめらか移動用）
+  let calm, dropFrames;          // 投下後の安定判定
+  let score;
+  let overAt = -Infinity;        // ゲームオーバーになった時刻（ms）
+  const pressed = new Set();
+
+  // ---- ユーティリティ ----------------------------------------------------
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const TAU = Math.PI * 2;
+  const tiltOf = (angle) => Math.abs(((angle % TAU) + TAU + Math.PI) % TAU - Math.PI);
+
+  function randomSpec() {
+    return {
+      w: 80 + Math.random() * 50,
+      h: 52 + Math.random() * 18,
+      color: COLORS[Math.floor(Math.random() * COLORS.length)],
+    };
+  }
+
+  // ---- ゲーム進行 -------------------------------------------------------
+  function reset() {
+    engine = Engine.create();
+    engine.positionIterations = 24;   // 積み重ねの安定性のため反復回数を増やす
+    engine.velocityIterations = 12;
+    engine.constraintIterations = 4;
+
+    const platform = Bodies.rectangle(W / 2, PLATFORM_TOP + 30, PLATFORM_W, 60, {
+      isStatic: true, friction: 0.9, label: "platform",
+    });
+    Composite.add(engine.world, platform);
+
+    tower = [];
+    preview = null;
+    cam = 0;
+    camTarget = 0;
+    aimX = W / 2;
+    previewX = W / 2;
+    calm = 0;
+    dropFrames = 0;
+    score = 0;
+  }
+
+  function spawnPreview() {
+    const spec = randomSpec();
+    aimX = clamp(aimX, spec.w / 2, W - spec.w / 2);
+    previewX = aimX;
+    preview = Bodies.rectangle(previewX, cam + SPAWN_DY, spec.w, spec.h, {
+      isStatic: true, chamfer: { radius: 4 },
+      friction: 0.9, frictionStatic: 1.2, restitution: 0, density: 0.002,
+      label: "ballot",
+    });
+    preview.ballot = spec;
+    Composite.add(engine.world, preview);
+  }
+
+  function drop() {
+    if (state !== "playing" || !preview) return;
+    Body.setStatic(preview, false);   // 静的→動的にして落下させる
+    tower.push(preview);
+    preview = null;
+    calm = 0;
+    dropFrames = 0;
+  }
+
+  function updateAim() {
+    const dir = (pressed.has("ArrowRight") ? 1 : 0) - (pressed.has("ArrowLeft") ? 1 : 0);
+    if (dir) aimX += dir * KEY_SPEED;
+    if (!preview) return;
+    const half = preview.ballot.w / 2;
+    aimX = clamp(aimX, half, W - half);
+    previewX += (aimX - previewX) * 0.3;
+    Body.setPosition(preview, { x: previewX, y: cam + SPAWN_DY });
+  }
+
+  // 直前に落とした箱が落ち着いたら、次の箱を用意する
+  function updateSettle() {
+    if (preview) return;
+    dropFrames++;
+    const last = tower[tower.length - 1];
+    const speed = last
+      ? Math.hypot(last.velocity.x, last.velocity.y) + Math.abs(last.angularVelocity) * 50
+      : 0;
+    calm = speed < 0.15 ? calm + 1 : 0;
+    if (calm >= 25 || dropFrames > 240) {
+      spawnPreview();
+      calm = 0;
+      dropFrames = 0;
+    }
+  }
+
+  function checkFail() {
+    for (const b of tower) {
+      // 台より下に落ちた（台から外れた）箱は崩壊扱い。カメラ位置に依存しないようワールド座標で判定する
+      if (
+        b.position.y > PLATFORM_TOP + 40 ||
+        b.position.x < -80 ||
+        b.position.x > W + 80 ||
+        tiltOf(b.angle) > MAX_TILT
+      ) {
+        gameOver();
+        return;
+      }
+    }
+  }
+
+  function updateCamera() {
+    let topY = PLATFORM_TOP;
+    for (const b of tower) topY = Math.min(topY, b.position.y - b.ballot.h / 2);
+    camTarget = Math.min(0, topY - VIEW_TOP);
+    cam += (camTarget - cam) * 0.1;
+  }
+
+  function step() {
+    if (state === "playing") updateAim();
+    Engine.update(engine, STEP);
+    updateCamera();
+    if (state === "playing") {
+      updateSettle();
+      checkFail();
+      score = tower.length;
+    }
+  }
+
+  // ---- 画面オーバーレイ -------------------------------------------------
+  function showOverlay(html) {
+    panel.innerHTML = html;
+    overlay.style.display = "flex";
+  }
+
+  function hideOverlay() {
+    overlay.style.display = "none";
+  }
+
+  function showTitle() {
+    showOverlay(`
+      <h1>投票箱タワー</h1>
+      <p>投票箱を落として、まっすぐ積み上げよう</p>
+      <p>マウス / タップ：狙いを合わせる　クリックで投下</p>
+      <p>キーボード：← → で移動　Space で投下　R でリスタート</p>
+      <p class="big">クリック / タップでスタート</p>
+    `);
+  }
+
+  function gameOver() {
+    state = "over";
+    overAt = performance.now();
+    if (score > best) {
+      best = score;
+      localStorage.setItem(BEST_KEY, String(best));
+    }
+    showOverlay(`
+      <h1>タワー崩壊！</h1>
+      <p>積み上げ：${score} 個</p>
+      <p>ベスト：${best} 個</p>
+      <p class="big">クリック / タップでもう一度</p>
+      <p class="hint">Space または R キーでもリスタート</p>
+    `);
+  }
+
+  function startGame() {
+    reset();
+    state = "playing";
+    hideOverlay();
+    spawnPreview();
+  }
+
+  function canRestartNow() {
+    return performance.now() - overAt > 500; // 誤連打で即リスタートしないように
+  }
+
+  // ---- 描画 -------------------------------------------------------------
+  function roundRectPath(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawBallot(b) {
+    const { w, h, color } = b.ballot;
+    ctx.save();
+    ctx.translate(b.position.x, b.position.y);
+    ctx.rotate(b.angle);
+
+    // 箱本体
+    roundRectPath(-w / 2, -h / 2, w, h, 6);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(0,0,0,0.35)";
+    ctx.stroke();
+
+    // 上ぶた（少し暗く）
+    roundRectPath(-w / 2 + 3, -h / 2 + 3, w - 6, h * 0.3, 4);
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.fill();
+
+    // 投票用の投入口
+    ctx.fillStyle = "rgba(0,0,0,0.7)";
+    ctx.fillRect(-w * 0.3, -h / 2 + h * 0.12, w * 0.6, 5);
+
+    // ラベル
+    ctx.fillStyle = "#fff";
+    ctx.font = `bold ${Math.round(Math.min(18, h * 0.32))}px "Hiragino Sans", "Yu Gothic", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("投票", 0, h * 0.14);
+
+    ctx.restore();
+  }
+
+  function draw() {
+    // 背景
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, "#14202c");
+    bg.addColorStop(1, "#33506b");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.translate(0, -cam);
+
+    // 台
+    ctx.fillStyle = "#7f8c8d";
+    ctx.fillRect(W / 2 - PLATFORM_W / 2, PLATFORM_TOP, PLATFORM_W, H);
+    ctx.fillStyle = "#95a5a6";
+    ctx.fillRect(W / 2 - PLATFORM_W / 2, PLATFORM_TOP, PLATFORM_W, 6);
+
+    // 積み上がった箱
+    for (const b of tower) drawBallot(b);
+
+    // 投下予測線と待機中の箱
+    if (preview) {
+      const bottom = preview.position.y + preview.ballot.h / 2;
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(preview.position.x, bottom);
+      ctx.lineTo(preview.position.x, cam + H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.85;
+      drawBallot(preview);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+
+    // HUD
+    if (state !== "title") {
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 26px 'Hiragino Sans', 'Yu Gothic', sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(`積み上げ: ${score}`, 16, 14);
+      ctx.font = "16px 'Hiragino Sans', 'Yu Gothic', sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText(`ベスト: ${best}`, W - 16, 22);
+    }
+  }
+
+  // ---- 入力 -------------------------------------------------------------
+  function toLogicalX(clientX) {
+    const r = canvas.getBoundingClientRect();
+    return (clientX - r.left) * (W / r.width);
+  }
+
+  canvas.addEventListener("pointermove", (e) => {
+    aimX = toLogicalX(e.clientX);
+  });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    aimX = toLogicalX(e.clientX);
+    if (state === "playing") drop();
+  });
+
+  overlay.addEventListener("pointerdown", () => {
+    if (state !== "playing" && canRestartNow()) startGame();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+      pressed.add(e.code);
+      e.preventDefault();
+    } else if (e.code === "Space") {
+      e.preventDefault();
+      if (state === "playing") drop();
+      else if (canRestartNow()) startGame();
+    } else if (e.code === "KeyR") {
+      startGame();
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    pressed.delete(e.code);
+  });
+
+  // ---- メインループ（固定ステップ）--------------------------------------
+  let lastTime = performance.now();
+  let acc = 0;
+
+  function frame(now) {
+    acc += Math.min(100, now - lastTime);
+    lastTime = now;
+    while (acc >= STEP) {
+      step();
+      acc -= STEP;
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  reset();
+  showTitle();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
