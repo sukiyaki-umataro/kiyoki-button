@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-個人 Vtuber「きよき一瓢」のファンサイト（ボイスボタンとミニゲーム）。Spring Boot 3.1.5 + Thymeleaf + Maven、Java 17。利用者とのやり取り、UI の文言、コードのコメントは日本語。
+個人 Vtuber「きよき一瓢」のファンサイト（ボイスボタンとミニゲーム）。Spring Boot 4.2.0 + Thymeleaf + Maven、Java 25。利用者とのやり取り、UI の文言、コードのコメントは日本語。
 
 ## コマンド
 
