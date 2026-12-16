@@ -3,7 +3,7 @@
 // Spring Boot 版（src/main/java）の移植じゃ。
 //
 // 構成：
-//   - テンプレート・CSS・画像・ゲームはバイナリに埋め込む（起動時にディスクを読まずに済む）。
+//   - テンプレート・CSS・画像・ゲーム（stack.html）はバイナリに埋め込む（起動時にディスクを読まずに済む）。
 //   - 音声ファイル（mp3）は実行時に AUDIO_DIR（既定: ./static/audio）から読む。
 //     Go の embed は「、」「・」「！」などを含むファイル名を黙って除外するため、埋め込まぬ。
 package main
@@ -66,12 +66,14 @@ func main() {
 			log.Printf("テンプレート描画に失敗: %v", err)
 		}
 	})
-	// 投票箱タワーのゲーム（ブラウザ側の JavaScript）を埋め込みから配信
+	// 投票箱タワー（1ファイルの完成版ゲーム）を埋め込みから配信
 	gameFS, err := fs.Sub(assets, "game")
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.Handle("GET /ballot-stack/", http.StripPrefix("/ballot-stack/", http.FileServer(http.FS(gameFS))))
+	mux.HandleFunc("GET /stack", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, gameFS, "stack.html")
+	})
 	// 音声ファイルはディスクから配信
 	mux.Handle("GET /audio/", http.StripPrefix("/audio/", http.FileServer(http.Dir(audioDir))))
 	// styles.css・images は埋め込みから配信

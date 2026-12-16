@@ -1,0 +1,1252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>きよき一瓢 投票箱タワー</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: linear-gradient(135deg, #a18cd1, #fbc2eb);
+  font-family: "Yu Gothic", "Meiryo", sans-serif;
+  overflow: hidden;
+}
+
+.game {
+  position: relative;
+  /* 3:5 の比率のまま画面に収める */
+  width: min(94vw, 420px, calc((100vh - 80px) * 0.6));
+  width: min(94vw, 420px, calc((100dvh - 80px) * 0.6));
+  margin-top: 48px;
+  aspect-ratio: 3 / 5;
+  border-radius: 25px;
+  overflow: hidden;
+  box-shadow: 0 10px 30px #0003;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+  text-align: center;
+  background: #ffffffd9;
+  color: #555;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel h1 {
+  margin: 0 0 12px;
+  color: #8e6ac8;
+  font-size: 28px;
+}
+
+.panel p {
+  margin: 6px 0;
+  line-height: 1.6;
+}
+
+.result {
+  font-size: 40px;
+  font-weight: bold;
+  color: #ff75a0;
+}
+
+button {
+  margin-top: 18px;
+  border: none;
+  background: #a18cd1;
+  color: white;
+  padding: 12px 34px;
+  border-radius: 30px;
+  font-size: 18px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #8567bd;
+}
+
+.back-button {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  padding: 8px 14px;
+  background: white;
+  color: #8567bd;
+  border: 2px solid #a18cd1;
+  border-radius: 30px;
+  box-shadow: 0 4px 12px #0002;
+  text-decoration: none;
+}
+
+.back-button:hover {
+  background: #8567bd;
+  color: white;
+}
+</style>
+</head>
+
+<body>
+
+<a class="back-button" href="#" role="button" onclick="window.close(); return false;">× タブを閉じる</a>
+
+<div class="game">
+
+  <canvas id="canvas" aria-label="投票箱を積み上げるゲーム画面"></canvas>
+
+  <div class="panel" id="startPanel">
+    <h1>投票箱タワー 🗳️</h1>
+    <p>上で揺れる投票箱を<br>タップ（スペースキー）で落として<br>高く積み上げよう！</p>
+    <p>ぴったり重ねるとボーナス票✨<br>すばやく落として積んでもボーナス⚡<br>3回落とし損ねると終了。<br>バランスが崩れたら即終了！</p>
+    <button type="button" id="startButton">スタート</button>
+  </div>
+
+  <div class="panel" id="resultPanel" hidden>
+    <h1 id="resultTitle">開票結果</h1>
+    <p>得票数</p>
+    <div class="result" id="resultScore">0票</div>
+    <p id="resultFloors"></p>
+    <p id="resultBest"></p>
+    <button type="button" id="retryButton">もう一度</button>
+  </div>
+
+</div>
+
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const startPanel = document.getElementById("startPanel");
+const resultPanel = document.getElementById("resultPanel");
+
+// 画面の論理サイズ（実際の表示サイズに合わせて拡大縮小する）
+const WIDTH = 360;
+const HEIGHT = 600;
+const GROUND_Y = 560;          // 地面の画面上の位置
+const CRANE_Y = 110;           // 吊り下げている箱の下端（画面上）
+const BOX_W = 80;
+const BOX_H = 48;
+const BASE = { x: WIDTH / 2, w: 120 };   // 土台（演台）
+const BASE_H = 24;
+const PERFECT_RANGE = 5;
+const GRAVITY = 1400;
+const COLORS = ["#8e7cc3", "#ff8fb3", "#6fa8dc", "#f6b26b", "#76c7a0"];
+
+// 早押しボーナス（箱が出てから limit 秒以内に落として積むと points 票）
+const QUICK_BONUS = [
+  { limit: 1.5, points: 20, color: "#ff4f8b" },
+  { limit: 3.0, points: 10, color: "#f08a24" }
+];
+const QUICK_LIMIT = QUICK_BONUS[QUICK_BONUS.length - 1].limit;
+
+// 高く積むと順に現れる星（floor 段で見え始める）
+const PLANETS = [
+  { name: "水星",   floor: 20, x: 55,  r: 11, color: "#b7b1a8" },
+  { name: "金星",   floor: 60, x: 300, r: 17, color: "#f2cf7a" },
+  { name: "地球",   floor: 100, x: 62,  r: 19, color: "#3f86e0" },
+  { name: "火星",   floor: 140, x: 298, r: 14, color: "#e0623f" },
+  { name: "木星",   floor: 180, x: 62,  r: 36, color: "#d9b28c" },
+  { name: "土星",   floor: 220, x: 275, r: 26, color: "#e6cd8f" },
+  { name: "天王星", floor: 260, x: 62,  r: 22, color: "#9fe0e6" },
+  { name: "海王星", floor: 300, x: 298, r: 22, color: "#4a6fe0" },
+  { name: "冥王星", floor: 340, x: 62,  r: 9,  color: "#d8c3ad" }
+];
+
+// エイリアン（STEAL_FLOOR 段以上で、STEAL_WAIT 秒落とさないと箱を持ち去る）
+const STEAL_FLOOR = 200;
+const STEAL_WAIT = 5;
+const GOD_WAIT = 3;          // 神の世界では神様が GOD_WAIT 秒で持ち去る
+const STEAL_BOXES = 3;       // 持ち去る箱の数
+const STEAL_POINTS = 30;     // 1箱あたりに減る票数
+const STEAL_TIME = 2;        // 持ち去る演出の秒数
+
+const character = new Image();
+character.src = "/images/kiyoki.png";
+
+let state = "title";   // title / playing / ending / result
+let boxes;             // 積み上がった箱
+let falling;           // 落下中の箱
+let debris;            // 崩れていく箱のかたまり
+let popups;            // 浮かぶ文字
+let score;
+let lives;
+let combo;
+let phase;
+let camera;
+let cooldown;          // 次の箱が出るまでの時間
+let endTimer;
+let collapsed;
+let floors;            // 到達した最高の段数
+let waiting;           // いまの箱を吊り下げている時間
+let thief;             // 箱を持ち去っている最中のエイリアン
+let best = loadBest();
+
+function loadBest() {
+  try {
+    return Number(localStorage.getItem("stackBest")) || 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function saveBest(value) {
+  try {
+    localStorage.setItem("stackBest", String(value));
+  } catch (e) {
+    // 保存できない環境では記録を残さない
+  }
+}
+
+function reset() {
+  boxes = [];
+  falling = null;
+  debris = [];
+  popups = [];
+  score = 0;
+  lives = 3;
+  combo = 0;
+  phase = -Math.PI / 2;
+  camera = 0;
+  cooldown = 0;
+  endTimer = 0;
+  collapsed = false;
+  floors = 0;
+  waiting = 0;
+  thief = null;
+}
+
+function start() {
+  reset();
+  state = "playing";
+  startPanel.hidden = true;
+  resultPanel.hidden = true;
+  document.activeElement.blur();
+}
+
+// 箱の下端の高さ（地面からの距離）
+function levelBottom(index) {
+  return BASE_H + index * BOX_H;
+}
+
+function screenY(worldY) {
+  return GROUND_Y - worldY + camera;
+}
+
+function craneX() {
+  return WIDTH / 2 + Math.sin(phase) * 125;
+}
+
+function drop() {
+  if (state !== "playing" || falling || cooldown > 0) {
+    return;
+  }
+  falling = {
+    x: craneX(),
+    y: GROUND_Y - CRANE_Y + camera,
+    vy: 0,
+    color: COLORS[boxes.length % COLORS.length],
+    missed: false,
+    quick: quickBonus()
+  };
+  waiting = 0;
+  beep(420, 260, 0.08);
+}
+
+// 今落とした場合にもらえる早押しボーナス（時間切れなら undefined）
+function quickBonus() {
+  return QUICK_BONUS.find(b => waiting <= b.limit);
+}
+
+// 落下中の箱が着地したときの判定
+function land() {
+  const box = falling;
+  const support = boxes.length ? boxes[boxes.length - 1] : BASE;
+  const dx = box.x - support.x;
+
+  // まったく当たらなければ、そのまま下へ落ちる
+  if (Math.abs(dx) >= (BOX_W + support.w) / 2) {
+    box.missed = true;
+    return;
+  }
+
+  const top = levelBottom(boxes.length);
+  falling = null;
+
+  // 箱の中心が足場からはみ出たら、その箱だけ転がり落ちる
+  if (Math.abs(dx) > support.w / 2) {
+    const dir = Math.sign(dx);
+    topple([{ x: box.x, y: top, color: box.color }], support.x + dir * support.w / 2, top, dir);
+    loseLife();
+    return;
+  }
+
+  const perfect = Math.abs(dx) <= PERFECT_RANGE;
+  boxes.push({ x: perfect ? support.x : box.x, w: BOX_W, color: box.color });
+  cooldown = 0.25;
+  floors = Math.max(floors, boxes.length);
+
+  if (checkBalance()) {
+    return;
+  }
+
+  if (perfect) {
+    combo++;
+    const gain = 30 + (combo - 1) * 10;
+    score += gain;
+    addPopup((combo > 1 ? combo + "連続！ " : "ぴったり！ ") + "+" + gain + "票", box.x, top + BOX_H, "#ff4f8b");
+    beep(660 + Math.min(combo, 8) * 60, 1320, 0.18);
+  } else {
+    combo = 0;
+    score += 10;
+    addPopup("+10票", box.x, top + BOX_H, "#7a5bb5");
+    beep(300, 200, 0.12);
+  }
+
+  if (box.quick) {
+    score += box.quick.points;
+    addPopup("⚡はやい！ +" + box.quick.points + "票", box.x, top + BOX_H + 24, box.quick.color);
+  }
+
+  if (boxes.length % 10 === 0) {
+    addPopup(boxes.length + "段達成！🎉", WIDTH / 2, top + BOX_H + 56, "#8e6ac8");
+  }
+}
+
+// どこかの段で上側の重心が支えから外れていたら崩す
+function checkBalance() {
+  let sum = 0;
+  for (let i = boxes.length - 1; i >= 0; i--) {
+    sum += boxes[i].x;
+    const center = sum / (boxes.length - i);
+    const lower = i > 0 ? boxes[i - 1] : BASE;
+    const left = Math.max(boxes[i].x - BOX_W / 2, lower.x - lower.w / 2);
+    const right = Math.min(boxes[i].x + BOX_W / 2, lower.x + lower.w / 2);
+
+    if (center < left || center > right) {
+      const dir = center > right ? 1 : -1;
+      const group = boxes.splice(i).map((b, n) => ({ x: b.x, y: levelBottom(i + n), color: b.color }));
+      topple(group, dir > 0 ? right : left, levelBottom(i), dir);
+      collapsed = true;
+      finish();
+      return true;
+    }
+  }
+  return false;
+}
+
+function topple(group, pivotX, pivotY, dir) {
+  debris.push({ group, pivotX, pivotY, dir, angle: 0, speed: 0.4, drop: 0, vy: 0 });
+  beep(220, 60, 0.5);
+}
+
+function loseLife() {
+  combo = 0;
+  lives--;
+  cooldown = 0.5;
+  if (lives <= 0) {
+    finish();
+  }
+}
+
+// いまの高さで箱を持ち去る相手と待ち時間（来ない高さなら null）
+function stealRule() {
+  if (boxes.length >= HEAVEN_FLOOR) {
+    return { god: true, wait: GOD_WAIT, icon: "👼", color: "#b07d00", light: "#ffd84d" };
+  }
+  if (boxes.length >= STEAL_FLOOR) {
+    return { god: false, wait: STEAL_WAIT, icon: "👽", color: "#1f9d55", light: "#8dff9a" };
+  }
+  return null;
+}
+
+// 上の箱を持ち去る（段数と得票数が下がる）
+function steal(rule) {
+  const taken = boxes.splice(-STEAL_BOXES);
+  const lost = Math.min(score, taken.length * STEAL_POINTS);
+  score -= lost;
+  combo = 0;
+  waiting = 0;
+  cooldown = STEAL_TIME;   // 演出が終わるまで次の箱は出ない
+  const bottom = levelBottom(boxes.length);
+  thief = { time: 0, boxes: taken, bottom, god: rule.god };
+  addPopup(rule.icon + " " + taken.length + "段 -" + lost + "票", WIDTH / 2, bottom - BOX_H, rule.color);
+  beep(rule.god ? 500 : 900, rule.god ? 1000 : 150, 0.8);
+}
+
+function finish() {
+  state = "ending";
+  falling = null;
+  endTimer = 1.6;
+}
+
+function showResult() {
+  state = "result";
+  const isNewRecord = score > best;
+  if (isNewRecord) {
+    best = score;
+    saveBest(best);
+  }
+  document.getElementById("resultTitle").textContent = collapsed ? "タワー崩壊！" : "開票結果";
+  document.getElementById("resultScore").textContent = score + "票";
+  document.getElementById("resultFloors").textContent = "投票箱 " + floors + "段";
+  document.getElementById("resultBest").textContent =
+    isNewRecord ? "🏆 自己ベスト更新！" : "自己ベスト " + best + "票";
+  resultPanel.hidden = false;
+}
+
+function addPopup(text, x, y, color) {
+  popups.push({ text, x, y, color, life: 1.2 });
+}
+
+function update(dt) {
+  if (state === "title" || state === "result") {
+    return;
+  }
+
+  // 段が増えるほど揺れが速くなる
+  phase += dt * Math.min(2.6, 1.1 + boxes.length * 0.04);
+  cooldown = Math.max(0, cooldown - dt);
+  if (state === "playing" && !falling && cooldown === 0) {
+    waiting += dt;
+    const rule = stealRule();
+    if (rule && waiting >= rule.wait) {
+      steal(rule);
+    }
+  }
+  if (thief) {
+    thief.time += dt;
+    if (thief.time >= STEAL_TIME) {
+      thief = null;
+    }
+  }
+
+  if (falling) {
+    const previousY = falling.y;
+    falling.vy += GRAVITY * dt;
+    falling.y -= falling.vy * dt;
+
+    const top = levelBottom(boxes.length);
+    if (!falling.missed && previousY >= top && falling.y <= top) {
+      falling.y = top;
+      land();
+    }
+    if (falling && screenY(falling.y) > HEIGHT + BOX_H) {
+      falling = null;
+      addPopup("落選…", WIDTH / 2, camera + 200, "#666");
+      beep(200, 90, 0.3);
+      loseLife();
+    }
+  }
+
+  for (const d of debris) {
+    d.speed += 3.5 * dt;
+    d.angle += d.speed * dt;
+    if (d.angle > 0.6) {
+      d.vy += GRAVITY * 0.6 * dt;
+      d.drop += d.vy * dt;
+    }
+  }
+
+  for (const p of popups) {
+    p.life -= dt;
+    p.y += 30 * dt;
+  }
+  popups = popups.filter(p => p.life > 0);
+
+  // タワーの高さに合わせてカメラを上げる
+  const target = Math.max(0, levelBottom(boxes.length) - 220);
+  camera += (target - camera) * Math.min(1, dt * 5);
+
+  if (state === "ending") {
+    endTimer -= dt;
+    if (endTimer <= 0) {
+      showResult();
+    }
+  }
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// 投票箱を1つ描く（x は中心、y は下端の画面座標）
+function drawBox(x, y, color) {
+  const left = x - BOX_W / 2;
+  const top = y - BOX_H;
+
+  ctx.fillStyle = color;
+  roundRect(left + 0.5, top + 0.5, BOX_W - 1, BOX_H - 1, 5);
+  ctx.fill();
+  ctx.strokeStyle = "#0004";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // ふた
+  ctx.fillStyle = "#ffffff55";
+  ctx.fillRect(left + 2, top + 2, BOX_W - 4, 11);
+
+  // 投票口
+  ctx.fillStyle = "#333";
+  ctx.fillRect(x - 17, top + 5, 34, 5);
+
+  // ラベル
+  ctx.fillStyle = "white";
+  ctx.fillRect(x - 27, top + 19, 54, 21);
+  ctx.fillStyle = "#444";
+  ctx.font = "bold 13px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("投票箱", x, top + 30);
+}
+
+// 低いところで見える街並み（高く積むと下へ消えていく）
+const BUILDINGS = [
+  { x: 0,   w: 52, h: 190, color: "#a9b8d6" },
+  { x: 48,  w: 44, h: 280, color: "#bfaecf" },
+  { x: 96,  w: 50, h: 140, color: "#b6c6dd" },
+  { x: 214, w: 46, h: 170, color: "#c7b5d3" },
+  { x: 258, w: 54, h: 300, color: "#a9b8d6" },
+  { x: 314, w: 46, h: 220, color: "#bfaecf" }
+];
+const HOUSES = [
+  { x: 96,  w: 42, h: 34, wall: "#fff1d6", roof: "#e0705f" },
+  { x: 252, w: 46, h: 38, wall: "#f4f7ff", roof: "#5f87c9" },
+  { x: 308, w: 44, h: 32, wall: "#ffe6ee", roof: "#6fae7a" }
+];
+
+function drawTown() {
+  const ground = screenY(0);
+
+  // 奥のビル
+  for (const b of BUILDINGS) {
+    const top = ground - b.h;
+    if (top > HEIGHT) {
+      continue;
+    }
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x, top, b.w, b.h);
+    ctx.fillStyle = "#fff6c4";
+    for (let y = top + 12; y < ground - 20; y += 24) {
+      for (let x = b.x + 8; x < b.x + b.w - 12; x += 16) {
+        ctx.fillRect(x, y, 8, 11);
+      }
+    }
+  }
+
+  // 手前の家
+  for (const h of HOUSES) {
+    const top = ground - h.h;
+    ctx.fillStyle = h.wall;
+    ctx.fillRect(h.x, top, h.w, h.h);
+    ctx.fillStyle = h.roof;
+    ctx.beginPath();
+    ctx.moveTo(h.x - 6, top);
+    ctx.lineTo(h.x + h.w / 2, top - 24);
+    ctx.lineTo(h.x + h.w + 6, top);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#8a5a44";
+    ctx.fillRect(h.x + 7, ground - 18, 11, 18);
+    ctx.fillStyle = "#9fd4f5";
+    ctx.fillRect(h.x + h.w - 18, top + 9, 11, 11);
+  }
+}
+
+function draw() {
+  // 空（高く積むほど夜に近づく）
+  const night = Math.min(1, camera / 900);
+  const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+  sky.addColorStop(0, mix([190, 225, 255], [35, 20, 70], night));
+  sky.addColorStop(1, mix([255, 232, 244], [150, 110, 190], night));
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  // さらに登ると宇宙の暗さになる
+  ctx.fillStyle = "rgba(4, 4, 18, " + clamp((camera - 650) / 700, 0, 0.9) + ")";
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  drawMoon();
+  drawPlanets();
+  drawDeepSpace();
+  drawHeaven();
+  drawTown();
+
+  // 地面と土台
+  ctx.fillStyle = "#8bc48a";
+  ctx.fillRect(0, screenY(0), WIDTH, HEIGHT);
+  ctx.fillStyle = "#8a5a44";
+  ctx.fillRect(BASE.x - BASE.w / 2, screenY(BASE_H), BASE.w, BASE_H);
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("清き一票を！", BASE.x, screenY(BASE_H / 2));
+
+  if (character.complete && character.naturalWidth) {
+    const size = 90;
+    const scale = size / Math.max(character.naturalWidth, character.naturalHeight);
+    const w = character.naturalWidth * scale;
+    const h = character.naturalHeight * scale;
+    ctx.drawImage(character, 55 - w / 2, screenY(0) - h, w, h);
+  }
+
+  boxes.forEach((b, i) => drawBox(b.x, screenY(levelBottom(i)), b.color));
+
+  for (const d of debris) {
+    ctx.save();
+    ctx.translate(d.pivotX, screenY(d.pivotY) + d.drop);
+    ctx.rotate(d.angle * d.dir);
+    for (const b of d.group) {
+      drawBox(b.x - d.pivotX, d.pivotY - b.y, b.color);
+    }
+    ctx.restore();
+  }
+
+  drawThief();
+
+  if (falling) {
+    drawBox(falling.x, screenY(falling.y), falling.color);
+  } else if (state === "playing" && cooldown === 0) {
+    const x = craneX();
+    ctx.strokeStyle = "#555";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, CRANE_Y - BOX_H);
+    ctx.stroke();
+    drawBox(x, CRANE_Y, COLORS[boxes.length % COLORS.length]);
+    drawQuickGauge(x);
+    drawStealWarning(x);
+  }
+
+  ctx.font = "bold 18px sans-serif";
+  ctx.textAlign = "center";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "white";
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    ctx.strokeText(p.text, clamp(p.x, 90, WIDTH - 90), screenY(p.y));
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, clamp(p.x, 90, WIDTH - 90), screenY(p.y));
+  }
+  ctx.globalAlpha = 1;
+
+  // 得票数・段数・残り回数
+  if (state !== "title") {
+    ctx.fillStyle = "#ffffffcc";
+    roundRect(8, 8, WIDTH - 16, 34, 17);
+    ctx.fill();
+    ctx.fillStyle = "#5c4391";
+    ctx.font = "bold 16px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(score + "票", 22, 26);
+    ctx.textAlign = "center";
+    ctx.fillText(boxes.length + "段", WIDTH / 2, 26);
+    ctx.textAlign = "right";
+    ctx.fillText("❤".repeat(Math.max(0, lives)) + "♡".repeat(3 - Math.max(0, lives)), WIDTH - 22, 26);
+  }
+}
+
+// 標高が上がると星と月が現れる（10段あたりから見え始め、15段ではっきり）
+function drawMoon() {
+  const alpha = clamp((camera - 250) / 250, 0, 1);
+  if (alpha === 0) {
+    return;
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // 星
+  ctx.fillStyle = "white";
+  // 番号から決まる疑似乱数で、毎回同じ位置にばらまく
+  const scatter = (n) => Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
+  for (let i = 0; i < 30; i++) {
+    const x = scatter(i + 1) * WIDTH;
+    const y = 50 + scatter(i + 101) * 380;
+    const r = i % 5 === 0 ? 1.8 : 1;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 月（登るにつれて下へ流れていく）
+  const x = 285;
+  const y = 130 + Math.max(0, camera - 250) * 0.4;
+
+  const glow = ctx.createRadialGradient(x, y, 30, x, y, 75);
+  glow.addColorStop(0, "rgba(255, 244, 180, 0.6)");
+  glow.addColorStop(1, "rgba(255, 244, 180, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, 75, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#fff3b0";
+  ctx.beginPath();
+  ctx.arc(x, y, 36, 0, Math.PI * 2);
+  ctx.fill();
+
+  // クレーター
+  ctx.fillStyle = "#e8d583";
+  for (const [dx, dy, r] of [[-12, -10, 8], [13, 3, 6], [-4, 17, 5], [10, -19, 3]]) {
+    ctx.beginPath();
+    ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+const PLANET_SCALE = 1.7;   // 惑星を表示する倍率
+
+// 水星から冥王星まで。登るにつれて上から現れ、下へ流れていく
+function drawPlanets() {
+  for (const planet of PLANETS) {
+    const appear = levelBottom(planet.floor) - 220;   // その段に届いたときのカメラ位置
+    const passed = camera - (appear - 60);
+    const y = 80 + passed * 0.6;
+    if (passed <= 0 || y > HEIGHT + 80) {
+      continue;
+    }
+    ctx.save();
+    ctx.globalAlpha = clamp(passed / 80, 0, 1);
+    ctx.translate(planet.x, y);
+    ctx.scale(PLANET_SCALE, PLANET_SCALE);
+    drawPlanet(planet, 0, 0);
+    ctx.restore();
+  }
+}
+
+function drawPlanet(planet, x, y) {
+  const r = planet.r;
+  const circle = (cx, cy, radius, color) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  // 土星の輪（奥側の半分を先に、手前の半分を後で描く）
+  const ring = (from, to) => {
+    ctx.strokeStyle = "#cdb98a";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.8, r * 0.55, -0.3, from, to);
+    ctx.stroke();
+  };
+
+  if (planet.name === "土星") {
+    ring(Math.PI, Math.PI * 2);
+  }
+  circle(x, y, r, planet.color);
+
+  // 模様は星の丸の中だけに描く
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.clip();
+  if (planet.name === "水星") {
+    circle(x - 4, y - 3, 3, "#948e85");
+    circle(x + 4, y + 4, 2.5, "#948e85");
+  } else if (planet.name === "金星") {
+    circle(x - 5, y + 7, 10, "#e8b95c");
+  } else if (planet.name === "地球") {
+    circle(x - 7, y - 5, 9, "#5cb56a");
+    circle(x + 9, y + 8, 7, "#5cb56a");
+    circle(x + 6, y - 13, 6, "#ffffff");
+  } else if (planet.name === "火星") {
+    circle(x + 3, y + 3, 6, "#b7472c");
+    circle(x, y - 14, 6, "#ffffff");
+  } else if (planet.name === "木星") {
+    ctx.fillStyle = "#a8744f";
+    ctx.fillRect(x - r, y - 18, r * 2, 7);
+    ctx.fillRect(x - r, y + 3, r * 2, 9);
+    ctx.fillRect(x - r, y + 22, r * 2, 5);
+    circle(x + 13, y + 16, 6, "#c4553a");
+  } else if (planet.name === "海王星") {
+    circle(x - 6, y - 3, 6, "#2f4fb8");
+  } else if (planet.name === "冥王星") {
+    circle(x + 2, y + 2, 5, "#f4e9dc");
+  }
+  // 影をつけて丸く見せる
+  circle(x + r * 0.55, y + r * 0.35, r * 1.05, "rgba(0, 0, 0, 0.18)");
+  ctx.restore();
+
+  if (planet.name === "土星") {
+    ring(0, Math.PI);
+  }
+}
+
+// 冥王星より先の宇宙（floor 段で見え始める）
+const DEEP_SPACE = [
+  { floor: 100,  x: 180, draw: drawSpinningKiyoki },
+  { floor: 400,  x: 90,  draw: drawComet },
+  { floor: 460, x: 180, draw: drawGalaxy },
+  { floor: 520, x: 180, draw: drawNebula },
+  { floor: 580, x: 180, draw: drawBlackHole },
+  { floor: 640, x: 80,  draw: drawUfo },
+  { floor: 700, x: 180, draw: drawGoldenBox }
+];
+
+function drawDeepSpace() {
+  for (const sight of DEEP_SPACE) {
+    const passed = camera - (levelBottom(sight.floor) - 280);
+    const y = 120 + passed * 0.4;
+    if (passed <= 0 || y > HEIGHT + 150) {
+      continue;
+    }
+    ctx.save();
+    ctx.globalAlpha = clamp(passed / 80, 0, 1);
+    ctx.translate(sight.x, y);
+    sight.draw();
+    ctx.restore();
+  }
+}
+
+// 中心から外へ薄くなる光（color は "R, G, B"）
+function glowCircle(x, y, r, color, strength) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, "rgba(" + color + ", " + strength + ")");
+  g.addColorStop(1, "rgba(" + color + ", 0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// 背景でくるくる回る、きよき一瓢
+function drawSpinningKiyoki() {
+  if (!character.complete || !character.naturalWidth) {
+    return;
+  }
+  ctx.globalAlpha *= 0.3;   // 背景になじむように薄く
+  const r = 70;
+  ctx.rotate(performance.now() / 1000 * 2);   // 約3秒で1回転
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.clip();
+  const scale = r * 2 / Math.min(character.naturalWidth, character.naturalHeight);
+  const w = character.naturalWidth * scale;
+  const h = character.naturalHeight * scale;
+  ctx.drawImage(character, -w / 2, -h / 2, w, h);
+}
+
+function drawComet() {
+  const tail = ctx.createLinearGradient(0, 0, 170, -90);
+  tail.addColorStop(0, "rgba(190, 235, 255, 0.9)");
+  tail.addColorStop(1, "rgba(190, 235, 255, 0)");
+  ctx.fillStyle = tail;
+  ctx.beginPath();
+  ctx.moveTo(-5, -9);
+  ctx.lineTo(170, -110);
+  ctx.lineTo(170, -60);
+  ctx.lineTo(5, 9);
+  ctx.closePath();
+  ctx.fill();
+  glowCircle(0, 0, 30, "190, 235, 255", 1);
+  glowCircle(0, 0, 11, "255, 255, 255", 1);
+}
+
+function drawGalaxy() {
+  ctx.rotate(-0.4);
+  ctx.scale(1, 0.55);
+  glowCircle(0, 0, 130, "150, 130, 255", 0.45);
+  glowCircle(0, 0, 45, "255, 240, 210", 1);
+  // 2本の渦の腕
+  for (let arm = 0; arm < 2; arm++) {
+    for (let i = 0; i < 70; i++) {
+      const angle = arm * Math.PI + i * 0.09;
+      const radius = 14 + i * 1.6;
+      const spread = Math.sin(i * 7.3 + arm) * 9;
+      ctx.fillStyle = i % 3 === 0 ? "#ffd6f0" : "#cfe0ff";
+      ctx.beginPath();
+      ctx.arc(Math.cos(angle) * (radius + spread), Math.sin(angle) * (radius + spread),
+        i % 5 === 0 ? 3 : 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function drawNebula() {
+  glowCircle(-50, 0, 120, "255, 90, 170", 0.55);
+  glowCircle(55, -30, 100, "80, 200, 255", 0.5);
+  glowCircle(20, 55, 90, "170, 110, 255", 0.55);
+  ctx.fillStyle = "white";
+  for (const [x, y, r] of [[-60, -20, 3], [30, -40, 2], [10, 30, 2.5], [70, 20, 1.5], [-20, 60, 2]]) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawBlackHole() {
+  glowCircle(0, 0, 120, "255, 150, 60", 0.5);
+  const disk = (from, to) => {
+    ctx.strokeStyle = "#ffb45a";
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 100, 24, -0.2, from, to);
+    ctx.stroke();
+  };
+  disk(Math.PI, Math.PI * 2);
+  ctx.fillStyle = "black";
+  ctx.beginPath();
+  ctx.arc(0, 0, 44, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#ffe2a8";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  disk(0, Math.PI);
+}
+
+function drawUfo() {
+  glowCircle(0, 8, 65, "140, 255, 180", 0.45);
+  ctx.fillStyle = "#aee6ff";
+  ctx.beginPath();
+  ctx.arc(0, 0, 19, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#c9ced8";
+  ctx.beginPath();
+  ctx.ellipse(0, 6, 46, 13, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffe45c";
+  for (const x of [-28, -9, 10, 29]) {
+    ctx.beginPath();
+    ctx.arc(x, 8, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// 宇宙の果てに浮かぶ金の投票箱
+function drawGoldenBox() {
+  glowCircle(0, 0, 150, "255, 215, 80", 0.8);
+  ctx.scale(2, 2);
+  drawBox(0, BOX_H / 2, "#e8b923");
+}
+
+// UFO（神の世界では神様）が降りてきて、箱を吊り上げて去っていく
+function drawThief() {
+  if (!thief) {
+    return;
+  }
+  const lift = Math.pow(Math.max(0, thief.time - 0.7), 2) * 400;
+  const bottom = screenY(thief.bottom) - lift;
+  const top = bottom - thief.boxes.length * BOX_H;
+  const arrive = Math.min(1, thief.time / 0.6);
+  const ufoY = -60 + (top - 30 + 60) * arrive;
+  const x = thief.boxes[thief.boxes.length - 1].x;
+
+  // 吸い上げる光
+  if (arrive === 1) {
+    ctx.fillStyle = thief.god ? "rgba(255, 215, 70, 0.45)" : "rgba(160, 255, 190, 0.35)";
+    ctx.beginPath();
+    ctx.moveTo(x - 25, ufoY + 10);
+    ctx.lineTo(x + 25, ufoY + 10);
+    ctx.lineTo(x + 60, bottom);
+    ctx.lineTo(x - 60, bottom);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  thief.boxes.forEach((b, i) => drawBox(b.x, bottom - i * BOX_H, b.color));
+
+  if (thief.god) {
+    drawGod(x, ufoY - 40);
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(x, ufoY);
+  ctx.scale(1.3, 1.3);
+  drawUfo();
+  // 窓の中のエイリアン
+  ctx.fillStyle = "#6fd66f";
+  ctx.beginPath();
+  ctx.ellipse(0, -7, 9, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "black";
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(side * 4, -8, 2.5, 4, side * -0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// 持ち去られるまでの残り時間
+function drawStealWarning(x) {
+  const rule = stealRule();
+  if (!rule) {
+    return;
+  }
+  const text = rule.icon + " あと" + Math.ceil(rule.wait - waiting) + "秒";
+  ctx.font = "bold 15px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "black";
+  ctx.strokeText(text, x, CRANE_Y + 40);
+  ctx.fillStyle = rule.light;
+  ctx.fillText(text, x, CRANE_Y + 40);
+}
+
+// 神の世界（HEAVEN_FLOOR 段から背景全体が切り替わる）
+const HEAVEN_FLOOR = 800;
+
+function drawHeaven() {
+  const alpha = clamp((camera - (levelBottom(HEAVEN_FLOOR) - 420)) / 200, 0, 1);
+  if (alpha === 0) {
+    return;
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+  sky.addColorStop(0, "#fff8d6");
+  sky.addColorStop(0.5, "#ffe3a3");
+  sky.addColorStop(1, "#ffd0e4");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  // ゆっくり回る後光
+  const time = performance.now() / 1000;
+  ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+  for (let i = 0; i < 12; i++) {
+    const angle = i * Math.PI / 6 + time * 0.1;
+    ctx.beginPath();
+    ctx.moveTo(WIDTH / 2, 170);
+    ctx.arc(WIDTH / 2, 170, 600, angle, angle + 0.22);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const float = Math.sin(time * 1.5) * 5;
+  drawCloud(40, 90, 0.7);
+  drawCloud(320, 140, 0.9);
+  // 箱を持ち去りに降りている間は、背景の神様は留守
+  if (!(thief && thief.god)) {
+    drawGod(78, 250 + float);
+  }
+  drawAngel(300, 290 - float);
+  drawAngel(55, 430 - float);
+  drawCloud(310, 470, 1.2);
+  drawCloud(30, 560, 1.5);
+  drawCloud(200, 600, 1.6);
+  drawCloud(350, 580, 1.3);
+
+  ctx.restore();
+}
+
+function fillCircle(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawCloud(x, y, size) {
+  for (const [dx, dy, r] of [[-32, 6, 20], [-8, -8, 28], [22, 0, 24], [40, 10, 16], [4, 12, 24]]) {
+    fillCircle(x + dx * size, y + dy * size, r * size, "white");
+  }
+}
+
+// 後光の差す、白ひげの神様
+function drawGod(x, y) {
+  glowCircle(x, y - 20, 90, "255, 220, 90", 0.9);
+  // 衣
+  ctx.fillStyle = "#fdfdff";
+  ctx.beginPath();
+  ctx.moveTo(x - 36, y + 55);
+  ctx.lineTo(x - 17, y - 5);
+  ctx.lineTo(x + 17, y - 5);
+  ctx.lineTo(x + 36, y + 55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = "#e8c04a";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  // 顔とひげ
+  fillCircle(x, y - 24, 22, "#ffd9b8");
+  ctx.fillStyle = "#f2f2f7";
+  ctx.beginPath();
+  ctx.moveTo(x - 20, y - 18);
+  ctx.quadraticCurveTo(x, y - 8, x + 20, y - 18);
+  ctx.quadraticCurveTo(x + 14, y + 16, x, y + 24);
+  ctx.quadraticCurveTo(x - 14, y + 16, x - 20, y - 18);
+  ctx.fill();
+  // にっこりした目
+  ctx.strokeStyle = "#555";
+  ctx.lineWidth = 2;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(x + side * 8, y - 26, 4, Math.PI, Math.PI * 2);
+    ctx.stroke();
+  }
+  // 頭の輪
+  ctx.strokeStyle = "#f5b800";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.ellipse(x, y - 54, 20, 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  drawCloud(x, y + 58, 1);
+}
+
+function drawAngel(x, y) {
+  // 羽
+  ctx.fillStyle = "white";
+  ctx.strokeStyle = "#d9cfe8";
+  ctx.lineWidth = 1.5;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(x + side * 19, y + 4, 17, 8, side * -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  fillCircle(x, y + 12, 11, "#ffb8d2");
+  fillCircle(x, y - 5, 10, "#ffd9b8");
+  fillCircle(x - 3.5, y - 6, 1.5, "#444");
+  fillCircle(x + 3.5, y - 6, 1.5, "#444");
+  ctx.strokeStyle = "#f5b800";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.ellipse(x, y - 20, 9, 3, 0, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+// 吊り下げた箱の下に、早押しボーナスの残り時間を表示する
+function drawQuickGauge(x) {
+  const bonus = quickBonus();
+  if (!bonus) {
+    return;
+  }
+  const rest = 1 - waiting / QUICK_LIMIT;
+
+  ctx.fillStyle = "#ffffffcc";
+  ctx.fillRect(x - BOX_W / 2, CRANE_Y + 5, BOX_W, 6);
+  ctx.fillStyle = bonus.color;
+  ctx.fillRect(x - BOX_W / 2, CRANE_Y + 5, BOX_W * rest, 6);
+
+  ctx.font = "bold 12px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "white";
+  ctx.strokeText("⚡+" + bonus.points, x, CRANE_Y + 21);
+  ctx.fillText("⚡+" + bonus.points, x, CRANE_Y + 21);
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function mix(from, to, t) {
+  const c = from.map((v, i) => Math.round(v + (to[i] - v) * t));
+  return "rgb(" + c.join(",") + ")";
+}
+
+// 効果音
+let audioContext;
+
+function beep(from, to, duration) {
+  const AudioClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioClass) {
+    return;
+  }
+  if (!audioContext) {
+    audioContext = new AudioClass();
+  }
+  if (audioContext.state === "suspended") {
+    audioContext.resume();
+  }
+
+  const now = audioContext.currentTime;
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+
+  oscillator.type = "triangle";
+  oscillator.frequency.setValueAtTime(from, now);
+  oscillator.frequency.exponentialRampToValueAtTime(to, now + duration);
+  gain.gain.setValueAtTime(0.2, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+  oscillator.connect(gain);
+  gain.connect(audioContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now + duration);
+}
+
+function resize() {
+  const ratio = canvas.clientWidth / WIDTH * (window.devicePixelRatio || 1);
+  canvas.width = Math.round(WIDTH * ratio);
+  canvas.height = Math.round(HEIGHT * ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+}
+
+let lastTime;
+
+function loop(time) {
+  const dt = lastTime === undefined ? 0 : Math.min(0.033, (time - lastTime) / 1000);
+  lastTime = time;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+canvas.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  drop();
+});
+
+document.addEventListener("keydown", (event) => {
+  if ((event.code === "Space" || event.code === "Enter") && state === "playing") {
+    event.preventDefault();
+    if (!event.repeat) {
+      drop();
+    }
+  }
+});
+
+document.getElementById("startButton").addEventListener("click", start);
+document.getElementById("retryButton").addEventListener("click", start);
+window.addEventListener("resize", resize);
+
+reset();
+resize();
+requestAnimationFrame(loop);
+</script>
+
+</body>
+</html>
