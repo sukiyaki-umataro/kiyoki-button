@@ -110,12 +110,43 @@ button:hover {
   background: #8567bd;
   color: white;
 }
+
+.sound-buttons {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.sound-button {
+  margin: 0;
+  padding: 8px 14px;
+  background: white;
+  color: #8567bd;
+  border: 2px solid #a18cd1;
+  box-shadow: 0 4px 12px #0002;
+  font-size: 16px;
+  font-weight: normal;
+}
+
+.sound-button:hover {
+  background: #8567bd;
+  color: white;
+}
 </style>
 </head>
 
 <body>
 
 <a class="back-button" href="#" role="button" onclick="window.close(); return false;">× タブを閉じる</a>
+<div class="sound-buttons">
+  <button type="button" class="sound-button" id="soundButton" aria-label="BGMのオン・オフ">🔊 BGM</button>
+  <button type="button" class="sound-button" id="seButton" aria-label="効果音のオン・オフ">🔊 SE</button>
+</div>
+<audio id="bgm" src="/bgm/hi.mp3" loop preload="auto"></audio>
 
 <div class="game">
 
@@ -248,7 +279,79 @@ function start() {
   startPanel.hidden = true;
   resultPanel.hidden = true;
   document.activeElement.blur();
+  playBgm();
 }
+
+// BGM（ブラウザの決まりで、ボタンを押したあとから再生できる。繰り返し再生）
+const bgm = document.getElementById("bgm");
+const soundButton = document.getElementById("soundButton");
+bgm.volume = 0.5;
+let bgmOn = loadBgmSetting();
+
+function loadBgmSetting() {
+  try {
+    return localStorage.getItem("stackBgm") !== "off";
+  } catch (e) {
+    return true;
+  }
+}
+
+function playBgm() {
+  if (bgmOn && bgm.paused) {
+    bgm.play().catch(() => {});
+  }
+}
+
+function toggleBgm() {
+  bgmOn = !bgmOn;
+  try {
+    localStorage.setItem("stackBgm", bgmOn ? "on" : "off");
+  } catch (e) {
+    // 保存できない環境では設定を残さない
+  }
+  showBgmButton();
+  if (bgmOn) {
+    playBgm();
+  } else {
+    bgm.pause();
+  }
+  soundButton.blur();
+}
+
+function showBgmButton() {
+  soundButton.textContent = bgmOn ? "🔊 BGM" : "🔇 BGM";
+}
+showBgmButton();
+soundButton.addEventListener("click", toggleBgm);
+
+// 効果音（タップで落とす音など）のオン・オフ
+const seButton = document.getElementById("seButton");
+let seOn = loadSeSetting();
+
+function loadSeSetting() {
+  try {
+    return localStorage.getItem("stackSe") !== "off";
+  } catch (e) {
+    return true;
+  }
+}
+
+function showSeButton() {
+  seButton.textContent = seOn ? "🔊 SE" : "🔇 SE";
+}
+
+function toggleSe() {
+  seOn = !seOn;
+  try {
+    localStorage.setItem("stackSe", seOn ? "on" : "off");
+  } catch (e) {
+    // 保存できない環境では設定を残さない
+  }
+  showSeButton();
+  seButton.blur();
+}
+showSeButton();
+seButton.addEventListener("click", toggleSe);
 
 // 箱の下端の高さ（地面からの距離）
 function levelBottom(index) {
@@ -1182,7 +1285,7 @@ let audioContext;
 
 function beep(from, to, duration) {
   const AudioClass = window.AudioContext || window.webkitAudioContext;
-  if (!AudioClass) {
+  if (!seOn || !AudioClass) {
     return;
   }
   if (!audioContext) {

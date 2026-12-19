@@ -244,6 +244,23 @@ button:hover {
   color: white;
 }
 
+.se-button {
+  position: fixed;
+  top: 14px;
+  right: 14px;
+  padding: 8px 14px;
+  background: #ffffff;
+  color: #8567bd;
+  border: 2px solid #a18cd1;
+  box-shadow: 0 4px 12px #0002;
+  z-index: 30;
+}
+
+.se-button:hover {
+  background: #8567bd;
+  color: white;
+}
+
 .message {
   color: #888;
 }
@@ -253,6 +270,7 @@ button:hover {
 <body>
 
 <a class="back-button" href="#" role="button" onclick="window.close(); return false;">× タブを閉じる</a>
+<button type="button" class="se-button" id="seButton" aria-label="効果音のオン・オフ">🔊 SE</button>
 
 <div class="game" id="game">
 
@@ -279,10 +297,40 @@ const counter = document.getElementById("counter");
 const character = document.getElementById("character");
 const game = document.getElementById("game");
 
+// タップ音のオン・オフ（設定はブラウザに保存する）
+const seButton = document.getElementById("seButton");
+let seOn = loadSeSetting();
+
+function loadSeSetting() {
+  try {
+    return localStorage.getItem("tapSe") !== "off";
+  } catch (e) {
+    return true;
+  }
+}
+
+function showSeButton() {
+  seButton.textContent = seOn ? "🔊 SE" : "🔇 SE";
+}
+
+seButton.addEventListener("click", () => {
+  seOn = !seOn;
+  try {
+    localStorage.setItem("tapSe", seOn ? "on" : "off");
+  } catch (e) {
+    // 保存できない環境では設定を残さない
+  }
+  showSeButton();
+});
+showSeButton();
+
 // タップ音を作る
 let audioContext;
 
 function playSound() {
+  if (!seOn) {
+    return;
+  }
   if (!audioContext) {
     audioContext = new (
       window.AudioContext ||
